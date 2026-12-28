@@ -1,0 +1,16 @@
+# Gradle / Android build outputs
+.gradle/
+build/
+app/build/
+
+# Local machine config (contains your absolute SDK path)
+local.properties
+
+# IDE
+.idea/
+*.iml
+.DS_Store
+
+# Keystores / secrets (none used here, but never commit them)
+*.jks
+*.keystore

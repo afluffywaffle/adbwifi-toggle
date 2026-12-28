@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Lets the app flip the Wireless-Debugging setting (adb_wifi_enabled).
+         Not grantable through the UI on a non-rooted device: grant once over a
+         cable with:
+           adb shell pm grant com.afluffywaffle.adbwifi \
+               android.permission.WRITE_SECURE_SETTINGS
+         The grant then persists across reboots. -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+
+    <!-- NsdManager (mDNS discovery of the wireless-debug port) requires INTERNET. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Re-arms a running keep-Wi-Fi-on timer after a restart. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <application
+        android:allowBackup="false"
+        android:icon="@android:drawable/sym_def_app_icon"
+        android:label="ADB WiFi"
+        android:supportsRtl="true">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Ends the keep-Wi-Fi-on timer; re-arms it after a reboot or an app update. -->
+        <receiver
+            android:name=".KeepWifiReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Bonus: a real Quick-Settings tile, for when the QS shade is reachable. -->
+        <service
+            android:name=".AdbWifiTileService"
+            android:exported="true"
+            android:icon="@android:drawable/sym_def_app_icon"
+            android:label="ADB WiFi"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>
