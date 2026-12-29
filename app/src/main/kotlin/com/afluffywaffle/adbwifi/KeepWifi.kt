@@ -15,8 +15,8 @@ import android.util.Log
  *
  * Settings.Global.WIFI_SLEEP_POLICY is deprecated in API 30 ("no longer used by the
  * platform"), but vendor sleep code (Supernote's) still reads it, at the moment the device
- * falls asleep. So a timer that ends mid-sleep cannot turn Wi-Fi off until the next sleep;
- * it turns wireless debugging off as well, so that the end time means something.
+ * falls asleep. So a timer that ends mid-sleep turns Wi-Fi off itself, see [WifiRest], and
+ * wireless debugging as well.
  *
  * Every write needs WRITE_SECURE_SETTINGS and throws SecurityException without it.
  */
@@ -29,6 +29,7 @@ object KeepWifi {
 
     private const val PREF_PREVIOUS_POLICY = "previous_wifi_sleep_policy"
     private const val PREF_ENDS_AT = "keep_wifi_ends_at"
+    private const val PREF_HOURS = "keep_wifi_hours"
 
     // The file name version 1.1 used, so an upgrade keeps the saved previous policy.
     fun prefs(c: Context): SharedPreferences =
@@ -39,6 +40,9 @@ object KeepWifi {
     /** Wall-clock end time in ms, or 0 when no timer is running. */
     fun endsAt(c: Context): Long = prefs(c).getLong(PREF_ENDS_AT, 0L)
 
+    /** The length last picked, or -1 if unknown. Means something only while a timer runs. */
+    fun hours(c: Context): Int = prefs(c).getInt(PREF_HOURS, -1)
+
     /** [hours] = null keeps it on until switched off. */
     fun turnOn(c: Context, hours: Int?) {
         val current = policy(c)
@@ -48,7 +52,7 @@ object KeepWifi {
         }
         Settings.Global.putInt(c.contentResolver, WIFI_SLEEP_POLICY, SLEEP_NEVER)
         val end = if (hours == null) 0L else System.currentTimeMillis() + hours * 3_600_000L
-        prefs(c).edit().putLong(PREF_ENDS_AT, end).commit()
+        prefs(c).edit().putLong(PREF_ENDS_AT, end).putInt(PREF_HOURS, hours ?: 0).commit()
         if (end > 0L) schedule(c, end) else cancel(c)
         Log.i(TAG, "[TIMER] event=on hours=$hours endsAt=$end")
     }
@@ -59,6 +63,15 @@ object KeepWifi {
         prefs(c).edit().putLong(PREF_ENDS_AT, 0L).commit()
         cancel(c)
         Log.i(TAG, "[TIMER] event=off")
+    }
+
+    /** For an off time in the schedule: ends any timer, restores the policy, debugging off. */
+    fun turnEverythingOff(c: Context) {
+        if (isOn(c)) restorePolicy(c)
+        Settings.Global.putInt(c.contentResolver, ADB_WIFI, 0)
+        prefs(c).edit().putLong(PREF_ENDS_AT, 0L).commit()
+        cancel(c)
+        WifiRest.begin(c)
     }
 
     /** Ends a timer that is due, or re-arms one that is not (alarms don't survive a reboot). */
@@ -73,9 +86,11 @@ object KeepWifi {
         try {
             restorePolicy(c)
             Settings.Global.putInt(c.contentResolver, ADB_WIFI, 0)
+            Schedule.stopWaitingForWifi(c)
             prefs(c).edit().putLong(PREF_ENDS_AT, 0L).commit()
             val late = System.currentTimeMillis() - end
             Log.i(TAG, "[TIMER] event=expired lateMs=$late policy=${policy(c)} why=$why")
+            WifiRest.begin(c)
         } catch (e: SecurityException) {
             Log.w(TAG, "[TIMER] event=expire_failed why=$why error=${e.message}")
         }
@@ -94,25 +109,37 @@ object KeepWifi {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
 
-    private fun schedule(c: Context, end: Long) {
+    private fun schedule(c: Context, end: Long) = setAlarm(c, end, alarm(c))
+
+    private fun cancel(c: Context) = cancelAlarm(c, alarm(c))
+
+    fun setAlarm(c: Context, at: Long, what: PendingIntent) {
         val am = c.getSystemService(AlarmManager::class.java)
         // Supernote firmware strips the wakeup flag from this app's alarms ("Reset ... wakeup
         // alarm package" in logcat), so there the end can come late while the device sleeps.
         // RTC_WAKEUP, ELAPSED_REALTIME_WAKEUP and setAlarmClock all get the same treatment.
         // Exact alarms need no permission on Android 11; later versions may run a little late.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()) {
-            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, end, alarm(c))
+            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, what)
         } else {
-            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, end, alarm(c))
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, what)
         }
     }
 
-    private fun cancel(c: Context) =
-        c.getSystemService(AlarmManager::class.java).cancel(alarm(c))
+    fun cancelAlarm(c: Context, what: PendingIntent) =
+        c.getSystemService(AlarmManager::class.java).cancel(what)
 }
 
-/** Fires at the timer's end, and after a reboot or an app update to re-arm it. */
+/**
+ * Fires when the timer or a schedule change is due, when Wi-Fi the schedule waits for is
+ * back, and after a reboot, app update or clock change to set the alarms again.
+ */
 class KeepWifiReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) =
-        KeepWifi.sync(context, intent.action ?: "alarm")
+    override fun onReceive(context: Context, intent: Intent) {
+        val why = intent.action ?: "alarm"
+        WifiRest.sync(context, why)
+        KeepWifi.sync(context, why)
+        Schedule.sync(context, why) // second, so that a schedule change wins over the timer
+        if (why == Schedule.ACTION_WIFI) Schedule.onWifi(context)
+    }
 }

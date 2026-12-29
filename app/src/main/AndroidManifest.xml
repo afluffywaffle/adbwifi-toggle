@@ -12,14 +12,23 @@
     <!-- NsdManager (mDNS discovery of the wireless-debug port) requires INTERNET. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
-    <!-- Re-arms a running keep-Wi-Fi-on timer after a restart. -->
+    <!-- Lets the schedule wait for Wi-Fi before turning wireless debugging back on. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <!-- Lets a timer or the schedule turn Wi-Fi off during sleep, and back on at wake-up. -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+
+    <!-- Re-arms the timer and the schedule after a restart. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
         android:allowBackup="false"
         android:icon="@android:drawable/sym_def_app_icon"
         android:label="ADB WiFi"
-        android:supportsRtl="true">
+        android:supportsRtl="true"
+        android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
 
         <activity
             android:name=".MainActivity"
@@ -30,15 +39,22 @@
             </intent-filter>
         </activity>
 
-        <!-- Ends the keep-Wi-Fi-on timer; re-arms it after a reboot or an app update. -->
+        <!-- Runs the timer and the schedule; re-arms them after a reboot, update or clock change. -->
         <receiver
             android:name=".KeepWifiReceiver"
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
             </intent-filter>
         </receiver>
+
+        <!-- Waits for the device to wake, to turn Wi-Fi back on. -->
+        <service
+            android:name=".WakeService"
+            android:exported="false" />
 
         <!-- Bonus: a real Quick-Settings tile, for when the QS shade is reachable. -->
         <service
